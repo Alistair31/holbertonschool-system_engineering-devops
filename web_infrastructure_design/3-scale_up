@@ -1,0 +1,116 @@
+SCALE-UP WEB INFRASTRUCTURE FOR foobar.com
+===========================================
+
+APPLICATION SERVER VS WEB SERVER
+----------------------------------
+
+Web Server (Nginx):
+Handles the HTTP/HTTPS protocol layer. Its job is to receive
+incoming connections, serve static files (HTML, CSS, JS, images)
+directly from disk, and forward dynamic requests to the application
+server. It does not execute application logic.
+
+Application Server (e.g., Gunicorn, uWSGI, Node.js):
+Executes the application code (Python, Ruby, JavaScript, etc.),
+processes business logic, queries the database, builds dynamic
+responses, and returns them to the web server. It does not handle
+raw HTTP connections or serve static files efficiently on its own.
+
+Why the distinction matters:
+Mixing both roles on one machine means a spike in dynamic requests
+can starve static file serving, and vice versa. Separating them
+allows each layer to be scaled, tuned, and secured independently.
+
+INFRASTRUCTURE DIAGRAM
+-----------------------
+
+    User Browser (HTTPS)
+         |
+         | DNS resolves foobar.com to Load Balancer Cluster VIP
+         v
+  [ HAProxy LB 1 ] <----cluster----> [ HAProxy LB 2 ]
+         |
+         | (distributes to dedicated servers)
+         |
+   ------+----------+----------+
+   |                |          |
+[ Web Server ]  [ App Server ] [ Database Server ]
+  - Nginx          - Gunicorn    - MySQL (Primary)
+                   - Code Base
+
+ELEMENTS ADDED AND WHY
+-----------------------
+
+1 Additional Server (4th server total)
+The previous infrastructure ran all components (Nginx, application
+server, MySQL) on the same machines. Splitting them onto dedicated
+servers requires one extra server. This fourth server allows each
+component to occupy its own host without reducing redundancy.
+
+1 Additional Load Balancer (HAProxy, clustered)
+A single load balancer is a Single Point of Failure: if it goes
+down, the entire site becomes unreachable even if all backend
+servers are healthy. Adding a second HAProxy configured in an
+Active-Passive cluster (using Keepalived and a shared Virtual IP)
+eliminates this SPOF. The passive load balancer takes over the
+Virtual IP automatically if the active one fails, with no change
+needed on the DNS side.
+
+Dedicated Web Server (Nginx only)
+Nginx is moved to its own server to isolate the HTTP handling and
+static file serving layer. This allows Nginx to use all available
+CPU, memory, and disk I/O for its specific workload without
+competing with the application or database processes.
+
+Benefits:
+
+- Nginx can be scaled horizontally by adding more web server nodes
+  without touching the application or database tier.
+- Nginx configuration changes and restarts do not risk destabilizing
+  the application process.
+- Static assets can be cached at the web server layer independently.
+
+Dedicated Application Server
+The application code and runtime (e.g., Gunicorn) are moved to
+their own server. The application server handles all dynamic
+request processing, business logic, and database queries.
+
+Benefits:
+
+- CPU-intensive application logic no longer competes with Nginx
+  connection handling or MySQL disk I/O.
+- The application server can be scaled horizontally (add more app
+  server nodes behind the load balancer) without touching the
+  web or database tier.
+- Application dependencies, runtimes, and environment variables
+  are isolated from other components.
+
+Dedicated Database Server (MySQL)
+MySQL is moved to its own server with dedicated CPU, RAM, and
+fast disk I/O. The database is typically the most resource-sensitive
+component of a web stack.
+
+Benefits:
+
+- No other processes compete for the disk I/O that MySQL depends on
+  for query performance and write durability.
+- The database server can be given specialized hardware (NVMe SSDs,
+  high-memory instance) without over-provisioning the web or app tiers.
+- Security isolation: the database port (3306) is only reachable
+  from the application server, not from the web server or internet.
+- Backups and maintenance tasks (dumps, index rebuilds) run on a
+  dedicated machine and do not degrade application response times.
+
+SUMMARY OF SPLIT-COMPONENT ARCHITECTURE
+-----------------------------------------
+
+   Layer            Server          Role
+   -------          ------          ----
+   Load Balancing   LB 1 + LB 2     Distribute traffic, eliminate LB SPOF
+   Web              Web Server      Serve static files, terminate TLS, proxy
+   Application      App Server      Execute code, handle business logic
+   Data             DB Server       Store and query persistent data
+
+Each layer can now be monitored, scaled, secured, and maintained
+independently. A failure or bottleneck in one tier no longer
+cascades directly into the others.

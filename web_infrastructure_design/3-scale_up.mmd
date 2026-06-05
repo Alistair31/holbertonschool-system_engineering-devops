@@ -1,0 +1,33 @@
+flowchart TD
+    USER["User\nBrowser"]
+    VIP["Virtual IP\nKeepalived"]
+
+    USER -->|"HTTPS"| VIP
+
+    subgraph LB_CLUSTER["Load Balancer Cluster"]
+        LB1["HAProxy LB 1\nActive"]
+        LB2["HAProxy LB 2\nPassive"]
+        LB1 <-->|"Heartbeat\nKeepalived"| LB2
+    end
+
+    VIP --> LB1
+
+    subgraph WEB_TIER["Web Tier"]
+        WEB["Web Server\nNginx\nStatic files — TLS proxy"]
+    end
+
+    subgraph APP_TIER["Application Tier"]
+        APP["Application Server\nGunicorn — Codebase"]
+    end
+
+    subgraph DB_TIER["Data Tier"]
+        DB[("Database Server\nMySQL Primary")]
+    end
+
+    LB1 -->|"HTTP forward"| WEB
+    WEB -->|"Dynamic requests"| APP
+    APP -->|"SQL queries"| DB
+    DB -->|"Results"| APP
+    APP -->|"Response"| WEB
+    WEB -->|"Response"| LB1
+    LB1 -->|"HTTPS Response"| USER
