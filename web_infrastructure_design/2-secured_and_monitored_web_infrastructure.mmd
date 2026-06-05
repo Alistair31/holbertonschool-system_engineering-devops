@@ -1,0 +1,47 @@
+flowchart TD
+    USER["User\nBrowser"]
+    MONITOR["Monitoring Platform\nSumo Logic"]
+
+    USER -->|"HTTPS port 443"| FW1
+
+    FW1["Firewall 1\nAllow 443 and 80 only"]
+    FW1 --> LB
+
+    subgraph LB_NODE["Load Balancer Node"]
+        LB["HAProxy\nSSL Termination"]
+        MC1["Monitoring Client 1"]
+    end
+
+    LB --> FW2
+    LB --> FW3
+
+    FW2["Firewall 2\nAllow LB traffic only"]
+    FW3["Firewall 3\nAllow LB traffic only"]
+
+    FW2 --> S1
+    FW3 --> S2
+
+    subgraph S1["Server 1"]
+        N1["Nginx"]
+        A1["App Server\nCodebase"]
+        DB1[("MySQL\nPrimary")]
+        MC2["Monitoring Client 2"]
+
+        N1 --> A1
+        A1 --> DB1
+    end
+
+    subgraph S2["Server 2"]
+        N2["Nginx"]
+        A2["App Server\nCodebase"]
+        DB2[("MySQL\nReplica")]
+        MC3["Monitoring Client 3"]
+
+        N2 --> A2
+        A2 --> DB2
+    end
+
+    DB1 -->|"Binary log replication"| DB2
+    MC1 -->|"Metrics and Logs"| MONITOR
+    MC2 -->|"Metrics and Logs"| MONITOR
+    MC3 -->|"Metrics and Logs"| MONITOR

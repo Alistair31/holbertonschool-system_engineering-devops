@@ -1,0 +1,180 @@
+SECURED AND MONITORED THREE-SERVER WEB INFRASTRUCTURE FOR foobar.com
+======================================================================
+
+INFRASTRUCTURE DIAGRAM
+----------------------
+
+    User Browser (HTTPS)
+         |
+         | DNS resolves foobar.com to Load Balancer IP
+         v
+  [ Firewall 1 ]
+         |
+  [ HAProxy Load Balancer ]  <- SSL certificate terminates here
+  [ Monitoring Client 1   ]
+         |                  |
+  [ Firewall 2 ]      [ Firewall 3 ]
+         |                  |
+    [ Server 1 ]       [ Server 2 ]
+    - Nginx              - Nginx
+    - App Server         - App Server
+    - Code Base          - Code Base
+    - MySQL (Primary)    - MySQL (Replica)
+    - Monitoring Client  - Monitoring Client
+
+ELEMENTS ADDED AND WHY
+-----------------------
+
+3 Firewalls
+   Each firewall filters traffic at a different layer of the
+   infrastructure. Firewall 1 sits in front of the load balancer
+   and blocks all traffic except ports 443 (HTTPS) and 80 (HTTP
+   redirect). Firewalls 2 and 3 protect each server individually,
+   allowing only traffic from the load balancer on the app port
+   and internal database replication traffic between the two servers.
+   This creates a defense-in-depth approach: even if the load balancer
+   is compromised, the servers are not directly reachable from the internet.
+
+1 SSL Certificate (for the website)
+   Added to encrypt all traffic between the user's browser and the
+   load balancer. Without it, credentials, session tokens, and personal
+   data are transmitted in cleartext and can be intercepted.
+
+3 Monitoring Clients (e.g., Sumo Logic agents)
+   One agent is deployed on each node (load balancer, server 1,
+   server 2) to collect metrics, logs, and performance data and
+   forward them to a centralized monitoring service. This gives
+   full visibility across every layer of the infrastructure.
+
+WHAT FIREWALLS ARE FOR
+-----------------------
+
+Firewalls are network security systems that inspect incoming and
+outgoing traffic and allow or block packets based on defined rules.
+They enforce the principle of least privilege at the network level:
+only traffic that is explicitly authorized (by port, protocol, and
+source IP) is allowed through. Everything else is dropped.
+
+In this infrastructure they serve three purposes:
+
+1. Block all non-HTTPS traffic from reaching the load balancer.
+2. Prevent direct internet access to the backend servers.
+3. Restrict inter-server traffic to only the ports needed for
+   database replication and internal communication.
+
+WHY TRAFFIC IS SERVED OVER HTTPS
+----------------------------------
+
+HTTPS wraps HTTP inside TLS (Transport Layer Security), which provides:
+
+- Encryption: data in transit cannot be read by third parties,
+  protecting passwords, payment details, and session cookies.
+- Integrity: any tampering with packets in transit is detected
+  and the connection is rejected.
+- Authentication: the SSL certificate proves that the server the
+  user is talking to is the legitimate host, not an impersonator
+  (prevents man-in-the-middle attacks).
+
+Modern browsers also mark plain HTTP sites as "Not Secure", which
+damages user trust and SEO rankings.
+
+WHAT MONITORING IS USED FOR
+-----------------------------
+
+Monitoring provides continuous, real-time visibility into the health
+and performance of the infrastructure. Its main purposes are:
+
+- Detecting failures early (server down, database replication lag,
+  disk full) before users are impacted.
+- Alerting on-call engineers automatically when thresholds are breached.
+- Providing historical data for capacity planning and post-incident
+  analysis (root cause investigation).
+- Tracking application-level metrics: error rates, latency, throughput.
+
+HOW THE MONITORING TOOL COLLECTS DATA
+---------------------------------------
+
+Each monitoring client (agent) runs as a background process on its
+host. It collects data from multiple sources:
+
+- System metrics: reads CPU, memory, disk, and network stats from
+  the OS kernel (e.g., /proc on Linux).
+- Log files: tails log files from Nginx, the application server,
+  and MySQL and parses them for errors and events.
+- Application metrics: scrapes metrics endpoints exposed by the
+  services (e.g., Nginx stub_status, MySQL status variables).
+
+The agent batches this data and forwards it over HTTPS to the
+centralized monitoring platform (e.g., Sumo Logic), where it is
+indexed, stored, and made available for dashboards and alerts.
+
+HOW TO MONITOR WEB SERVER QPS (Queries Per Second)
+----------------------------------------------------
+
+To monitor Nginx QPS:
+
+1. Enable the Nginx stub_status module by adding this to the
+   Nginx config:
+
+       location /nginx_status {
+           stub_status on;
+           allow 127.0.0.1;
+           deny all;
+       }
+
+2. Configure the monitoring agent to scrape /nginx_status at a
+   regular interval (e.g., every 10 seconds). The endpoint exposes
+   the total number of requests handled.
+
+3. The agent calculates QPS as the delta in total requests divided
+   by the scrape interval and sends the derived metric to the
+   monitoring platform.
+
+4. Create a dashboard panel and an alert rule on that metric
+   (e.g., alert if QPS drops to zero or spikes beyond a threshold).
+
+ISSUES WITH THIS INFRASTRUCTURE
+---------------------------------
+
+1. Terminating SSL at the load balancer level is an issue
+
+   When SSL terminates at the load balancer, traffic between the
+   load balancer and the backend servers is unencrypted plain HTTP.
+   If an attacker gains access to the internal network (e.g., via
+   a compromised component), they can read all traffic in transit
+   between the load balancer and the servers, including session data
+   and user information. End-to-end encryption (SSL re-encryption
+   or passthrough) would prevent this but is not present here.
+
+2. Having only one MySQL server capable of accepting writes is an issue
+
+   In a Primary-Replica setup, only the Primary accepts write queries.
+   This creates two problems:
+
+   - The Primary is a Single Point of Failure for all write operations.
+     If it goes down, the application cannot write anything (no new
+     users, orders, or data updates) until the Replica is manually
+     or automatically promoted, which takes time and risks data loss.
+   - The Primary is a performance bottleneck: all write load is
+     concentrated on a single machine with no horizontal scaling path
+     for writes.
+
+3. Having servers with all the same components is a problem
+
+   When the database, web server, and application server all run on
+   the same machine, they compete for the same CPU, memory, disk I/O,
+   and network bandwidth. This causes several issues:
+
+   - A traffic spike that maxes out the CPU for the application server
+     also degrades database query performance on the same host.
+   - A database operation that saturates disk I/O (e.g., a large query
+     or backup) slows down the web and application server on the same
+     machine.
+   - Scaling is inefficient: if the database needs more RAM, the entire
+     server must be upgraded even if the web layer has plenty of headroom.
+   - A vulnerability or misconfiguration in one component (e.g., the
+     web server) could be leveraged to attack co-located components
+     (e.g., the database) without crossing a network boundary.
+
+   The solution is to separate concerns: dedicated database servers,
+   dedicated application servers, and dedicated web servers.
