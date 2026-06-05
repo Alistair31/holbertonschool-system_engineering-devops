@@ -1,0 +1,138 @@
+THREE-SERVER DISTRIBUTED WEB INFRASTRUCTURE FOR www.foobar.com
+================================================================
+
+INFRASTRUCTURE DIAGRAM
+----------------------
+
+    User Browser
+         |
+         | DNS resolves www.foobar.com → IP of Load Balancer
+         v
+  [ HAProxy Load Balancer ]
+         |              |
+         v              v
+    [ Server 1 ]   [ Server 2 ]
+    - Nginx          - Nginx
+    - App Server     - App Server
+    - Code Base      - Code Base
+    - MySQL          - MySQL
+      (Primary)        (Replica)
+
+
+ELEMENTS ADDED AND WHY
+-----------------------
+
+1. Load Balancer (HAProxy)
+   Added to distribute incoming traffic between the two servers.
+   Eliminates the single server bottleneck, improves availability,
+   and allows horizontal scaling without changing the DNS configuration.
+
+2. Second Server
+   Added so traffic can be split across two machines. If one server
+   fails, the other continues serving requests. Provides redundancy
+   and doubles processing capacity.
+
+3. Web Server - Nginx (one per server)
+   Each server needs Nginx to handle incoming HTTP connections, serve
+   static files, and proxy dynamic requests to the application server.
+
+4. Application Server (one per server)
+   Each server runs its own app server (e.g., Gunicorn, uWSGI) to
+   execute the application logic independently. Provides redundancy
+   and parallel request processing.
+
+5. Application Files / Code Base (one per server)
+   Each server holds an identical copy of the codebase so it can
+   independently respond to requests routed by the load balancer.
+
+6. MySQL Primary-Replica Cluster
+   A single database would be a SPOF and a bottleneck. A Primary-Replica
+   setup ensures data durability, separates read/write loads, and
+   provides a data backup in case the Primary fails.
+
+
+LOAD BALANCER DISTRIBUTION ALGORITHM
+--------------------------------------
+
+HAProxy is configured with Round Robin.
+
+How it works: each incoming request is forwarded to the next server
+in rotation. Request 1 goes to Server 1, request 2 to Server 2,
+request 3 back to Server 1, and so on. It assumes equal capacity
+across servers and distributes load evenly over time.
+
+
+ACTIVE-ACTIVE vs ACTIVE-PASSIVE
+---------------------------------
+
+This setup uses Active-Active.
+
+Active-Active:
+  Both servers handle live traffic simultaneously. The load balancer
+  distributes every incoming request across all available servers.
+  All server capacity is used at all times. If one server fails,
+  the load balancer immediately routes all traffic to the remaining
+  server with no manual intervention needed.
+
+Active-Passive:
+  Only one server (the active node) handles traffic at any time.
+  The second server (the passive node) stays on standby and only
+  receives traffic if the active node fails. The passive node's
+  capacity is wasted during normal operation, and there may be a
+  short failover delay while the passive node is promoted.
+
+Difference: Active-Active maximizes resource utilization and provides
+instant failover. Active-Passive wastes standby capacity but can be
+simpler to configure for stateful applications.
+
+
+HOW THE PRIMARY-REPLICA (MASTER-SLAVE) DATABASE CLUSTER WORKS
+---------------------------------------------------------------
+
+1. The Primary (Master) node accepts all WRITE operations
+   (INSERT, UPDATE, DELETE, DDL).
+2. Every write is recorded sequentially in the Primary's binary log.
+3. The Replica (Slave) node connects to the Primary and continuously
+   reads that binary log via replication threads.
+4. The Replica replays those operations on its own data copy,
+   keeping itself synchronized with the Primary.
+5. The Replica can serve READ queries, offloading the Primary.
+
+Primary node vs Replica node for the application:
+- The application sends all WRITES (new accounts, orders, updates)
+  exclusively to the PRIMARY node.
+- The application can send READS (search, listings, profile pages)
+  to the REPLICA node to reduce load on the Primary.
+- If the Primary fails, the Replica holds the latest synced data
+  but CANNOT accept writes until it is manually or automatically
+  promoted to Primary.
+
+
+ISSUES WITH THIS INFRASTRUCTURE
+---------------------------------
+
+1. Single Points of Failure (SPOF)
+
+   - The HAProxy load balancer itself is a SPOF. If it goes down,
+     the entire site becomes unreachable even though both servers
+     are still running. There is no redundant or failover load balancer.
+
+   - The Primary database is a SPOF for write operations. If it fails,
+     all write queries fail until the Replica is promoted to Primary.
+
+2. Security Issues
+
+   - No firewall: all servers and the load balancer are directly
+     exposed to the internet. Any IP can attempt connections on any
+     port, including MySQL (3306), SSH (22), and internal app ports.
+
+   - No HTTPS: traffic between the user and HAProxy is unencrypted
+     plain HTTP. Passwords, session tokens, and personal data are
+     transmitted in cleartext and can be intercepted (man-in-the-middle).
+
+3. No Monitoring
+
+   There is no visibility into server health, CPU and memory usage,
+   error rates, response times, or database replication lag. If a
+   server silently fails or the Replica falls behind the Primary,
+   no alert is triggered. Incidents go undetected until users report them.

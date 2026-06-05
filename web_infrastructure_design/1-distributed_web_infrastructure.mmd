@@ -1,0 +1,30 @@
+flowchart TD
+    USER["User\nBrowser"]
+    DNS["DNS\nwww.foobar.com"]
+    LB["HAProxy\nLoad Balancer\nRound Robin — Active-Active"]
+
+    USER -->|"1 - HTTP Request"| DNS
+    DNS -->|"2 - IP of Load Balancer"| USER
+    USER -->|"3 - HTTP Request"| LB
+
+    subgraph S1["Server 1"]
+        N1["Nginx\nWeb Server"]
+        A1["Application Server\nCodebase"]
+        DB1[("MySQL\nPrimary\nWRITES + READS")]
+
+        N1 --> A1
+        A1 -->|"WRITE / READ"| DB1
+    end
+
+    subgraph S2["Server 2"]
+        N2["Nginx\nWeb Server"]
+        A2["Application Server\nCodebase"]
+        DB2[("MySQL\nReplica\nREADS only")]
+
+        N2 --> A2
+        A2 -->|"READ"| DB2
+    end
+
+    LB -->|"Requests 1, 3, 5..."| N1
+    LB -->|"Requests 2, 4, 6..."| N2
+    DB1 -->|"Binary log replication"| DB2
