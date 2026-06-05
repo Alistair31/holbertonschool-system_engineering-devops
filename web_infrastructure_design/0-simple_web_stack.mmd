@@ -1,0 +1,20 @@
+flowchart TD
+    USER["User\nBrowser"]
+    DNS["DNS Server\nA Record: www.foobar.com → 8.8.8.8"]
+
+    USER -->|"1 - DNS query: www.foobar.com"| DNS
+    DNS -->|"2 - Returns IP: 8.8.8.8"| USER
+    USER -->|"3 - HTTP Request port 80"| NGINX
+
+    subgraph SERVER["SERVER — IP: 8.8.8.8"]
+        NGINX["Nginx\nWeb Server\nport 80 / 443"]
+        APP["Application Server\nCodebase"]
+        DB[("MySQL\nDatabase")]
+
+        NGINX -->|"4 - Forward dynamic requests"| APP
+        APP -->|"5 - SQL queries"| DB
+        DB -->|"6 - Query results"| APP
+        APP -->|"7 - Generated HTML"| NGINX
+    end
+
+    NGINX -->|"8 - HTTP Response"| USER

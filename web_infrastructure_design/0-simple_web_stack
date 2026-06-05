@@ -1,0 +1,59 @@
+https://imgur.com/a/PLACEHOLDER
+
+--- MERMAID DIAGRAM ---
+
+flowchart TD
+    USER["User - Browser"]
+
+    DNS["DNS Server
+    A Record: www.foobar.com -> 8.8.8.8"]
+
+    USER -->|"1. DNS query: www.foobar.com"| DNS
+    DNS -->|"2. Returns IP: 8.8.8.8"| USER
+    USER -->|"3. HTTP Request TCP port 80"| NGINX
+
+    subgraph SERVER["SERVER — IP: 8.8.8.8"]
+        NGINX["Web Server - Nginx (port 80/443)"]
+        APP["Application Server (codebase)"]
+        DB[("Database - MySQL")]
+
+        NGINX -->|"4. Forward dynamic requests"| APP
+        APP -->|"5. SQL queries"| DB
+        DB -->|"6. Query results"| APP
+        APP -->|"7. Generated HTML"| NGINX
+    end
+
+    NGINX -->|"8. HTTP Response"| USER
+
+--- EXPLANATION ---
+
+INFRASTRUCTURE: 1 server (IP: 8.8.8.8) running a LAMP-like stack for www.foobar.com
+
+COMPONENTS:
+- 1 domain name: foobar.com with a www A record pointing to 8.8.8.8
+- 1 web server: Nginx
+- 1 application server (runs the codebase)
+- 1 database: MySQL
+
+FLOW:
+User types www.foobar.com
+  -> DNS resolves www.foobar.com to 8.8.8.8 (A record)
+  -> Browser sends HTTP request to 8.8.8.8:80
+  -> Nginx receives the request
+  -> Nginx forwards dynamic requests to the application server
+  -> Application server executes code and queries MySQL if needed
+  -> Response is sent back through Nginx to the user
+
+SPECIFICS:
+- Server: a physical or virtual machine that serves requests over a network
+- Domain name: a human-readable alias for the server's IP address (8.8.8.8)
+- www DNS record type: A record (maps www.foobar.com to IPv4 8.8.8.8)
+- Web server (Nginx): handles HTTP/HTTPS, serves static files, forwards dynamic requests
+- Application server: executes the business logic / codebase, generates dynamic content
+- Database (MySQL): stores and retrieves persistent data
+- Communication protocol: HTTP (TCP/IP) between user browser and server
+
+ISSUES:
+1. SPOF (Single Point of Failure): only 1 server - if it crashes, the whole website is down
+2. Downtime during maintenance: restarting Nginx/app server to deploy new code causes downtime
+3. Cannot scale: no load balancer or horizontal scaling - a traffic spike will overload the server
